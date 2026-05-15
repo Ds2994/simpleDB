@@ -1,4 +1,4 @@
-package com.deadsec.simpledb.backend.storage.buffer;
+package com.deadsec.simpledb.backend.storage.smgr;
 
 import com.deadsec.simpledb.backend.storage.page.Page;
 
@@ -8,10 +8,10 @@ import java.io.RandomAccessFile;
 
 import static com.deadsec.simpledb.backend.storage.page.Page.PAGE_SIZE;
 
-public class BufferManager {
+public class StoreManager {
     private RandomAccessFile file;
 
-    public BufferManager(String fileName) throws FileNotFoundException {
+    public StoreManager(String fileName) throws FileNotFoundException {
         file = new RandomAccessFile(fileName, "rw");
     }
 
@@ -40,6 +40,12 @@ public class BufferManager {
         Page page = new Page();
         page.write(0, data);
         return page;
+    }
+
+    public void readPageInto(int pageNumber, Page destination) throws IOException {
+        int offset = pageNumber * PAGE_SIZE;
+        file.seek(offset);
+        file.readFully(destination.data());
     }
 
     public void close() throws IOException {
