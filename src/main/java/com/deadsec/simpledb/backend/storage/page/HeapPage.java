@@ -82,6 +82,11 @@ public class HeapPage {
             byte[] rawBytes = page.read(linePointer.offset(), linePointer.length());
             HeapTuple tuple = HeapTuple.fromPageBytes(rawBytes);
 
+            // TODO: This is to bypass Deleted Tuples, it is an approximation for using HeapTupleSatisfiesVisibility.
+            if (tuple.getHeader().tXmax() != 0) {
+                return Optional.empty();
+            }
+
             RID rid = new RID(this.pageId, slotId);
             tuple.setSelf(rid);
 
@@ -129,6 +134,18 @@ public class HeapPage {
         } else {
             return (pageHeader.getPdLower() - PAGE_HEADER_SIZE) / LINE_POINTER_SIZE;
         }
+    }
+
+    public void stampCTid(int slotId, RID rid) {
+        ByteBuffer pageBuffer = ByteBuffer.wrap(page.data());
+        int linePointerOffset = PAGE_HEADER_SIZE + (slotId * LINE_POINTER_SIZE);
+        LinePointer linePointer = LinePointer.fromInt(pageBuffer.getInt(linePointerOffset));
+
+        // Writing tCtidBlock at 12th Offset
+        pageBuffer.putInt(linePointer.offset() + 12, rid.pageId());
+
+        // Writing tCtidOffset as 16th Offset
+        pageBuffer.putShort(linePointer.offset() + 16, (short) rid.slotId());
     }
 
     private int pageFreeSpace(PageHeader pageHeader) {

@@ -9,13 +9,13 @@ import java.io.RandomAccessFile;
 import static com.deadsec.simpledb.backend.storage.page.Page.PAGE_SIZE;
 
 public class StoreManager {
-    private RandomAccessFile file;
+    private final RandomAccessFile file;
 
     public StoreManager(String fileName) throws FileNotFoundException {
         file = new RandomAccessFile(fileName, "rw");
     }
 
-    private long fileSize() throws IOException {
+    public long fileSize() throws IOException {
         return file.length();
     }
 
