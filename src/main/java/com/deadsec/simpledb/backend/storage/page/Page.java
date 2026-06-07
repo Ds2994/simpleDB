@@ -37,9 +37,20 @@ public class Page {
      * Used by higher layers for efficient in-place field updates.
      *
      * @param offset    Offset at which the data is to be written
-     * @param value     Value which must be written
+     * @param value     Integer Value which must be written
      */
     public void writeInt(int offset, int value) {
         ByteBuffer.wrap(data).putInt(offset, value);
+    }
+
+    /**
+     * Direct typed write into the page data array.
+     * Used by higher layers for efficient in-place field updates.
+     *
+     * @param offset    Offset at which the data is to be written
+     * @param value     Byte Value which must be written
+     */
+    public void writeByte(int offset, byte value) {
+        data[offset] = value;
     }
 }
