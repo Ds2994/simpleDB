@@ -5,6 +5,7 @@ import com.deadsec.simpledb.backend.storage.smgr.StoreManager;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.Map;
 
 public class BufferPoolManager {
 
@@ -12,22 +13,26 @@ public class BufferPoolManager {
     private final BufferDescriptor[] bufferDescriptors;
     private final HashMap<BufferTag, Integer> bufferTable;
 
-    private final StoreManager storeManager;
+    private final Map<String, StoreManager> storeManagers;
     private final int poolSize;
     private int clockHand;
 
-    public BufferPoolManager(StoreManager storeManager, int poolSize) {
+    public BufferPoolManager(int poolSize) {
         this.poolSize = poolSize;
         this.bufferPool = new Page[poolSize];
         this.bufferDescriptors = new BufferDescriptor[poolSize];
         this.clockHand = 0;
-        this.storeManager = storeManager;
         this.bufferTable = new HashMap<>();
+        this.storeManagers = new HashMap<>();
 
         for (int i = 0; i < poolSize; i++) {
             bufferPool[i] = new Page();
             bufferDescriptors[i] = new BufferDescriptor();
         }
+    }
+
+    public void registerFile(String fileName, StoreManager storeManager) {
+        storeManagers.put(fileName, storeManager);
     }
 
     public Page getPage(int frameIndex) {
@@ -71,7 +76,8 @@ public class BufferPoolManager {
                 // Write the dirty page
                 Page victimPage = bufferPool[victimBufferIndex];
                 BufferTag victimTag = victimDescriptor.getBufferTag();
-                storeManager.writePage(victimTag.pageId(), victimPage);
+                storeManagers.get(bufferTag.fileName())
+                        .writePage(victimTag.pageId(), victimPage);
             } catch (IOException e) {
                 throw new IllegalStateException("Exception While Writing to Disk !");
             }
@@ -84,7 +90,8 @@ public class BufferPoolManager {
 
         try {
             Page currentPage = bufferPool[victimBufferIndex];
-            storeManager.readPageInto(bufferTag.pageId(), currentPage);
+            storeManagers.get(bufferTag.fileName())
+                    .readPageInto(bufferTag.pageId(), currentPage);
 
             bufferTable.put(bufferTag, victimBufferIndex);
 
@@ -95,7 +102,7 @@ public class BufferPoolManager {
             descriptor.resetUsageCount();
 
         } catch (IOException e) {
-            throw new IllegalStateException("Exception While Reading Page from Disk!");
+            throw new IllegalStateException("Exception While Reading Page from Disk!", e);
         }
 
         return victimBufferIndex;

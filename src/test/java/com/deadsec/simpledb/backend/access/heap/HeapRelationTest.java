@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
@@ -21,15 +22,19 @@ public class HeapRelationTest {
 
     public static final String TUPLE_PREFIX = "tuple-";
     private HeapRelation heapRelation;
-    private StoreManager storeManager;
+    private StoreManager heapSmgr;
+    private StoreManager fsmSmgr;
+    private File testFsmFile;
     private File testFile;
 
     @BeforeEach
     public void setUpTest() throws IOException {
-        testFile = File.createTempFile("test_file", ".bin");
-        storeManager = new StoreManager(testFile.getAbsolutePath());
-        BufferPoolManager bpm = new BufferPoolManager(storeManager, 4);
-        heapRelation = new HeapRelation("test_file", storeManager, bpm);
+        testFile = File.createTempFile("test_file", "");
+        testFsmFile = File.createTempFile("test_file_fsm", "");
+        heapSmgr = new StoreManager(testFile.getAbsolutePath());
+        fsmSmgr = new StoreManager(testFsmFile.getAbsolutePath());
+        BufferPoolManager bpm = new BufferPoolManager(8);
+        heapRelation = new HeapRelation("test_file", heapSmgr, fsmSmgr, bpm);
     }
 
     @Test
@@ -111,12 +116,6 @@ public class HeapRelationTest {
         assertThatThrownBy(() -> heapRelation.getTuple(rid))
                 .isExactlyInstanceOf(IllegalStateException.class)
                 .hasMessage("No Live Tuple at RID [pageId=0, slotId=4]");
-
-//        assertThat(deletedTuple)
-//                .isNotNull()
-//                .extracting(HeapTuple::getHeader)
-//                .extracting(HeapTupleHeader::tXmax)
-//                .isEqualTo(2);
     }
 
     @Test
@@ -146,18 +145,23 @@ public class HeapRelationTest {
         assertThatThrownBy(() -> heapRelation.getTuple(oldRid))
                 .isExactlyInstanceOf(IllegalStateException.class)
                 .hasMessage("No Live Tuple at RID [pageId=0, slotId=9]");
+    }
 
-//        assertThat(oldTupleHeader)
-//                .extracting(HeapTupleHeader::tXmax)
-//                .isEqualTo(3);
-//
-//        assertThat(oldTupleHeader)
-//                .extracting(HeapTupleHeader::tCtidBlock)
-//                .isEqualTo(1);
-//
-//        assertThat(oldTupleHeader)
-//                .extracting(HeapTupleHeader::tCtidOffset)
-//                .isEqualTo((short) 1);
+    @Test
+    void testAfterPageFillSingleDeleteAndInsertLandsOnSamePage() throws Exception {
+        initializePageWithGivenTuples(62);
+
+        RID rid = new RID(0, 3);
+
+        heapRelation.deleteTuple(rid, 2);
+
+        HeapTuple tuple = HeapTuple.create((TUPLE_PREFIX + 63).getBytes());
+        RID newInsert = heapRelation.insertTuple(tuple, 3);
+
+        assertThat(newInsert)
+                .isNotNull()
+                .extracting(RID::pageId)
+                .isEqualTo(0);
     }
 
     private void initializePageWithGivenTuples(int count) throws IOException {
@@ -172,7 +176,8 @@ public class HeapRelationTest {
 
     @AfterEach
     public void tearDownTest() throws IOException {
-        storeManager.close();
-        testFile.delete();
+        heapSmgr.close();
+        testFile.deleteOnExit();
+        testFsmFile.deleteOnExit();
     }
 }

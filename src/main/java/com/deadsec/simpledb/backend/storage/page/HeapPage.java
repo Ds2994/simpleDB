@@ -151,4 +151,11 @@ public class HeapPage {
     private int pageFreeSpace(PageHeader pageHeader) {
         return pageHeader.getPdUpper() - pageHeader.getPdLower();
     }
+
+    public int getFreeSpace() {
+        PageHeader pageHeader = new PageHeader();
+        pageHeader.readFromPage(page);
+
+        return pageHeader.getPdUpper() - pageHeader.getPdLower();
+    }
 }

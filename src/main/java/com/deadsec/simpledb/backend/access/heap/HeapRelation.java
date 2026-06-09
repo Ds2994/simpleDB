@@ -1,6 +1,7 @@
 package com.deadsec.simpledb.backend.access.heap;
 
 import com.deadsec.simpledb.backend.storage.buffer.BufferPoolManager;
+import com.deadsec.simpledb.backend.storage.freespace.FreeSpaceMap;
 import com.deadsec.simpledb.backend.storage.page.HeapPage;
 import com.deadsec.simpledb.backend.storage.page.HeapTuple;
 import com.deadsec.simpledb.backend.storage.page.RID;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static com.deadsec.simpledb.backend.storage.page.LinePointer.LINE_POINTER_SIZE;
 import static com.deadsec.simpledb.backend.storage.page.Page.PAGE_SIZE;
 
 public class HeapRelation {
@@ -19,11 +21,32 @@ public class HeapRelation {
     private final String fileName;
     private final StoreManager storeManager;
     private final BufferPoolManager bpm;
+    private final FreeSpaceMap fsm;
 
     public HeapRelation(String fileName, StoreManager storeManager, BufferPoolManager bpm) throws IOException {
-        this.fileName = fileName;
-        this.storeManager = storeManager;
-        this.bpm = bpm;
+        String fsmFileName      = String.join("_", fileName, "fsm");
+        StoreManager fsmManager = new StoreManager(fsmFileName);
+        this.fsm                = new FreeSpaceMap(fsmManager, bpm, fsmFileName);
+        this.bpm                = bpm;
+        this.fileName           = fileName;
+        this.storeManager       = storeManager;
+
+        bpm.registerFile(fileName, storeManager);
+        bpm.registerFile(fsmFileName, fsmManager);
+        pageCount = Math.toIntExact(storeManager.fileSize() / PAGE_SIZE);
+    }
+
+    public HeapRelation(String fileName, StoreManager heapSmgr, StoreManager fsmSmgr,  BufferPoolManager bpm) throws IOException {
+        String fsmFileName      = String.join("_", fileName, "fsm");
+
+        bpm.registerFile(fileName, heapSmgr);
+        bpm.registerFile(fsmFileName, fsmSmgr);
+
+        StoreManager fsmManager = new StoreManager(fsmFileName);
+        this.fsm                = new FreeSpaceMap(fsmSmgr, bpm, fsmFileName);
+        this.bpm                = bpm;
+        this.fileName           = fileName;
+        this.storeManager       = heapSmgr;
 
         pageCount = Math.toIntExact(storeManager.fileSize() / PAGE_SIZE);
     }
@@ -31,15 +54,21 @@ public class HeapRelation {
     public RID insertTuple(HeapTuple tuple, int transactionId) throws IOException {
         tuple.stampXMin(transactionId);
 
-        // TODO: Replace with FSM-based free space lookup (RelationGetBufferForTuple in heapam.c ~line 2082)
-        for (int pageId = 0; pageId < this.pageCount; pageId++) {
+        int alignedSize = (tuple.getLength() + 7) & ~7;
+        int spaceNeeded = alignedSize + LINE_POINTER_SIZE;
+
+        int pageId = fsm.getPageWithFreeSpace(spaceNeeded);
+
+        while (pageId != -1) {
             int frameId = bpm.pinPage(fileName, pageId);
-            Optional<RID> optionalRID = HeapPage.forExistingPage(bpm.getPage(frameId), pageId)
-                    .insertTuple(tuple);
+            HeapPage heapPage = HeapPage.forExistingPage(bpm.getPage(frameId), pageId);
+            Optional<RID> optionalRID = heapPage.insertTuple(tuple);
 
             if (optionalRID.isEmpty()) {
+                pageId = fsm.recordAndGetPageWithFreeSpace(pageId, heapPage.getFreeSpace(), spaceNeeded);
                 bpm.unpinPage(frameId, false);
             } else {
+                fsm.recordPageFreeSpace(pageId, heapPage.getFreeSpace());
                 bpm.unpinPage(frameId, true);
                 return optionalRID.get();
             }
@@ -50,11 +79,13 @@ public class HeapRelation {
         assert newPageId == this.pageCount : "Page numbering invariant violated";
 
         int newFrameId = bpm.pinPage(fileName, newPageId);
-        Optional<RID> optionalRID = HeapPage.forNewPage(bpm.getPage(newFrameId), newPageId)
-                .insertTuple(tuple);
+        HeapPage newHeapPage = HeapPage.forNewPage(bpm.getPage(newFrameId), newPageId);
+        Optional<RID> optionalRID = newHeapPage.insertTuple(tuple);
 
+        fsm.recordPageFreeSpace(newPageId, newHeapPage.getFreeSpace());
         bpm.unpinPage(newFrameId, true);
         pageCount++;
+
         return optionalRID.orElseThrow(
                 () -> new IllegalStateException("Insert failed on a freshly allocated page.")
         );
@@ -94,7 +125,7 @@ public class HeapRelation {
         return tuple;
     }
 
-    public void deleteTuple(RID rid, int transactionId) {
+    public void deleteTuple(RID rid, int transactionId) throws IOException {
         int frameId = bpm.pinPage(fileName, rid.pageId());
         HeapPage heapPage = HeapPage.forExistingPage(bpm.getPage(frameId), rid.pageId());
 
@@ -102,6 +133,9 @@ public class HeapRelation {
         // TODO: write WAL record before marking buffer dirty — see XLogInsert() in xloginsert.c
         // Delete the tuple BEFORE releasing the pin
         heapPage.deleteTuple(rid.slotId(), transactionId);
+
+        // TODO: The real free space materializes only after VACUUM
+        fsm.recordPageFreeSpace(rid.pageId(), heapPage.getFreeSpace());
 
         bpm.unpinPage(frameId, true);
     }
